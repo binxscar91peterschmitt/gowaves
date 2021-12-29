@@ -68,6 +68,16 @@ func (s *estimationScopeV3) setFunction(id string, cost int, usages []string) {
 	s.functions.set(id, cost, usages)
 }
 
+func (s *estimationScopeV3) nativeFunction(ut, id string, enableInvocation bool) (int, []string, error) {
+	if c, ok := s.builtin[id]; ok {
+		if (id == "1020" || id == "1021") && !enableInvocation {
+			return 0, nil, errors.Errorf("%s function '%s' not found", ut, id)
+		}
+		return c, nil, nil
+	}
+	return 0, nil, errors.Errorf("%s function '%s' not found", ut, id)
+}
+
 func (s *estimationScopeV3) function(function function, enableInvocation bool) (int, []string, error) {
 	id := function.Name()
 	switch function.(type) {
@@ -76,21 +86,9 @@ func (s *estimationScopeV3) function(function function, enableInvocation bool) (
 		if found {
 			return cost, usages, nil
 		}
-		if c, ok := s.builtin[id]; ok {
-			if (id == "1020" || id == "1021") && !enableInvocation {
-				return 0, nil, errors.Errorf("user function '%s' not found", id)
-			}
-			return c, nil, nil
-		}
-		return 0, nil, errors.Errorf("user function '%s' not found", id)
+		return s.nativeFunction("user", id, enableInvocation)
 	case nativeFunction:
-		if c, ok := s.builtin[id]; ok {
-			if (id == "1020" || id == "1021") && !enableInvocation {
-				return 0, nil, errors.Errorf("function '%s' not found", id)
-			}
-			return c, nil, nil
-		}
-		return 0, nil, errors.Errorf("native function '%s' not found", id)
+		return s.nativeFunction("native", id, enableInvocation)
 	default:
 		return 0, nil, errors.Errorf("unknown type of function '%s'", id)
 	}
