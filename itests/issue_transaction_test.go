@@ -1,59 +1,43 @@
 package itests
 
 import (
-	"strconv"
 	"testing"
 	"time"
 
-	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"github.com/wavesplatform/gowaves/itests/utilities/issue_utilities"
 
-	"github.com/wavesplatform/gowaves/itests/fixtures"
 	"github.com/wavesplatform/gowaves/itests/testdata"
 	utl "github.com/wavesplatform/gowaves/itests/utilities"
 	"github.com/wavesplatform/gowaves/pkg/crypto"
-	"github.com/wavesplatform/gowaves/pkg/proto"
 )
 
 type IssueTxSuite struct {
-	fixtures.BaseSuite
-}
-
-func newSignIssueTransaction(suite *IssueTxSuite, testdata testdata.IssueTestData) *proto.IssueWithSig {
-	tx := proto.NewUnsignedIssueWithSig(testdata.Account.PublicKey, testdata.AssetName,
-		testdata.AssetDesc, testdata.Quantity, testdata.Decimals, testdata.Reissuable, testdata.Timestamp, testdata.Fee)
-	err := tx.Sign(testdata.ChainID, testdata.Account.SecretKey)
-	require.NoError(suite.T(), err, "failed to create proofs from signature")
-	return tx
-}
-
-func issue(suite *IssueTxSuite, testdata testdata.IssueTestData, timeout time.Duration) (*proto.IssueWithSig, error, error) {
-	tx := newSignIssueTransaction(suite, testdata)
-	errGo, errScala := utl.SendAndWaitTransaction(&suite.BaseSuite, tx, testdata.ChainID, timeout)
-	return tx, errGo, errScala
+	issue_utilities.CommonIssueTxSuite
 }
 
 func (suite *IssueTxSuite) Test_IssueTxPositive() {
 	tdmatrix := testdata.GetPositiveDataMatrix(&suite.BaseSuite)
 	timeout := 1 * time.Minute
 	for name, td := range tdmatrix {
-		initBalanceInWaves := utl.GetAvalibleBalanceInWavesGo(&suite.BaseSuite, td.Account.Address)
+		initBalanceInWavesGo, initBalanceInWavesScala := utl.GetAvailableBalanceInWaves(
+			&suite.BaseSuite, td.Account.Address)
 
-		tx, errGo, errScala := issue(suite, td, timeout)
+		tx, errGo, errScala := issue_utilities.Issue(&suite.CommonIssueTxSuite, td, timeout)
 
-		currentBalanceInWaves := utl.GetAvalibleBalanceInWavesGo(&suite.BaseSuite, td.Account.Address)
-		actualDiffBalanceInWaves := initBalanceInWaves - currentBalanceInWaves
-		actualAssetBalance := utl.GetAssetBalanceGo(&suite.BaseSuite, td.Account.Address, tx.ID.Bytes())
+		currentBalanceInWavesGo, currentBalanceInWavesScala := utl.GetAvailableBalanceInWaves(
+			&suite.BaseSuite, td.Account.Address)
 
-		expectedDiffBalanceInWaves, err := strconv.ParseInt(td.Expected["waves diff balance"], 10, 64)
-		suite.NoErrorf(err, "failed to parse expected diff balance")
-		expectedAssetBalance, err := strconv.ParseInt(td.Expected["asset balance"], 10, 64)
-		suite.NoErrorf(err, "failed to parse expected asset balance")
+		actualDiffBalanceInWavesGo := initBalanceInWavesGo - currentBalanceInWavesGo
+		actualDiffBalanceInWavesScala := initBalanceInWavesScala - currentBalanceInWavesScala
 
-		suite.NoErrorf(errGo, "Node Go in case: \"%s\": Failed to get TransactionInfo from go node", name)
-		suite.NoErrorf(errScala, "Node Scala in case: \"%s\": Failed to get TransactionInfo from scala node", name)
-		suite.Equalf(expectedDiffBalanceInWaves, actualDiffBalanceInWaves, "Node Go in case: \"%s\"", name)
-		suite.Equalf(expectedAssetBalance, actualAssetBalance, "Node Go in case: \"%s\"", name)
+		actualAssetBalanceGo, actualAssetBalanceScala := utl.GetAssetBalance(
+			&suite.BaseSuite, td.Account.Address, tx.ID.Bytes())
+
+		utl.ExistenceTxInfoCheck(suite.T(), errGo, errScala, name)
+		utl.WavesDiffBalanceCheck(
+			suite.T(), td.Expected.WavesDiffBalance, actualDiffBalanceInWavesGo, actualDiffBalanceInWavesScala, name)
+		utl.AssetBalanceCheck(suite.T(), td.Expected.AssetBalance, actualAssetBalanceGo, actualAssetBalanceScala, name)
 	}
 }
 
@@ -61,28 +45,31 @@ func (suite *IssueTxSuite) Test_IssueTxWithSameDataPositive() {
 	tdmatrix := testdata.GetPositiveDataMatrix(&suite.BaseSuite)
 	timeout := 1 * time.Minute
 	for name, td := range tdmatrix {
-		initBalanceInWaves := utl.GetAvalibleBalanceInWavesGo(&suite.BaseSuite, td.Account.Address)
+		initBalanceInWavesGo, initBalanceInWavesScala := utl.GetAvailableBalanceInWaves(
+			&suite.BaseSuite, td.Account.Address)
 
-		tx1, errGo1, errScala1 := issue(suite, td, timeout)
-		tx2, errGo2, errScala2 := issue(suite, testdata.DataChangedTimestamp(&td), timeout)
+		tx1, errGo1, errScala1 := issue_utilities.Issue(&suite.CommonIssueTxSuite, td, timeout)
+		tx2, errGo2, errScala2 := issue_utilities.Issue(
+			&suite.CommonIssueTxSuite, testdata.DataChangedTimestamp(&td), timeout)
 
-		currentBalanceInWaves := utl.GetAvalibleBalanceInWavesGo(&suite.BaseSuite, td.Account.Address)
-		actualDiffBalanceInWaves := initBalanceInWaves - currentBalanceInWaves
-		actualAsset1Balance := utl.GetAssetBalanceGo(&suite.BaseSuite, td.Account.Address, tx1.ID.Bytes())
-		actualAsset2Balance := utl.GetAssetBalanceGo(&suite.BaseSuite, td.Account.Address, tx2.ID.Bytes())
-		diffBalanceInWaves, err := strconv.ParseInt(td.Expected["waves diff balance"], 10, 64)
-		suite.NoErrorf(err, "failed to parse expected diff balance")
-		expectedDiffBalanceInWaves := 2 * diffBalanceInWaves
-		expectedAssetBalance, err := strconv.ParseInt(td.Expected["asset balance"], 10, 64)
-		suite.NoErrorf(err, "failed to parse expected asset balance")
+		currentBalanceInWavesGo, currentBalanceInWavesScala := utl.GetAvailableBalanceInWaves(
+			&suite.BaseSuite, td.Account.Address)
+		actualDiffBalanceInWavesGo := initBalanceInWavesGo - currentBalanceInWavesGo
+		actualDiffBalanceInWavesScala := initBalanceInWavesScala - currentBalanceInWavesScala
 
-		suite.NoErrorf(errGo1, "Node Go in case: \"%s\": Failed to get TransactionInfo from go node", name)
-		suite.NoErrorf(errScala1, "Node Scala in case: \"%s\": Failed to get TransactionInfo from scala node", name)
-		suite.NoErrorf(errGo2, "Node Go in case: \"%s\": Failed to get TransactionInfo from go node", name)
-		suite.NoErrorf(errScala2, "Node Scala in case: \"%s\": Failed to get TransactionInfo from scala node", name)
-		suite.Equalf(expectedDiffBalanceInWaves, actualDiffBalanceInWaves, "Node Go in case: \"%s\"", name)
-		suite.Equalf(expectedAssetBalance, actualAsset1Balance, "Node go in case: \"%s\"", name)
-		suite.Equalf(expectedAssetBalance, actualAsset2Balance, "Node Go in case: \"%s\"", name)
+		actualAsset1BalanceGo, actualAsset1BalanceScala := utl.GetAssetBalance(
+			&suite.BaseSuite, td.Account.Address, tx1.ID.Bytes())
+		actualAsset2BalanceGo, actualAsset2BalanceScala := utl.GetAssetBalance(
+			&suite.BaseSuite, td.Account.Address, tx2.ID.Bytes())
+		//Since the issue transaction is called twice, the expected balance difference also is doubled.
+		expectedDiffBalanceInWaves := 2 * td.Expected.WavesDiffBalance
+
+		utl.ExistenceTxInfoCheck(suite.T(), errGo1, errScala1, name)
+		utl.ExistenceTxInfoCheck(suite.T(), errGo2, errScala2, name)
+		utl.WavesDiffBalanceCheck(
+			suite.T(), expectedDiffBalanceInWaves, actualDiffBalanceInWavesGo, actualDiffBalanceInWavesScala)
+		utl.AssetBalanceCheck(suite.T(), td.Expected.AssetBalance, actualAsset1BalanceGo, actualAsset1BalanceScala, name)
+		utl.AssetBalanceCheck(suite.T(), td.Expected.AssetBalance, actualAsset2BalanceGo, actualAsset2BalanceScala, name)
 	}
 }
 
@@ -93,27 +80,27 @@ func (suite *IssueTxSuite) Test_IssueTxNegative() {
 
 	for name, td := range tdmatrix {
 
-		initBalanceInWaves := utl.GetAvalibleBalanceInWavesGo(&suite.BaseSuite, td.Account.Address)
+		initBalanceInWavesGo, initBalanceInWavesScala := utl.GetAvailableBalanceInWaves(
+			&suite.BaseSuite, td.Account.Address)
 
-		tx, errGo, errScala := issue(suite, td, timeout)
+		tx, errGo, errScala := issue_utilities.Issue(&suite.CommonIssueTxSuite, td, timeout)
 		txIds[name] = tx.ID
 
-		currentBalanceInWaves := utl.GetAvalibleBalanceInWavesGo(&suite.BaseSuite, td.Account.Address)
-		actualBalanceInWaves := initBalanceInWaves - currentBalanceInWaves
-		actualAssetBalance := utl.GetAssetBalanceGo(&suite.BaseSuite, td.Account.Address, tx.ID.Bytes())
+		currentBalanceInWavesGo, currentBalanceInWavesScala := utl.GetAvailableBalanceInWaves(
+			&suite.BaseSuite, td.Account.Address)
+		actualDiffBalanceInWavesGo := initBalanceInWavesGo - currentBalanceInWavesGo
+		actualDiffBalanceInWavesScala := initBalanceInWavesScala - currentBalanceInWavesScala
 
-		expectedBalanceInWaves, err := strconv.ParseInt(td.Expected["waves diff balance"], 10, 64)
-		suite.NoErrorf(err, "failed to parse expected diff balance")
-		expectedAssetBalance, err := strconv.ParseInt(td.Expected["asset balance"], 10, 64)
-		suite.NoErrorf(err, "failed to parse expected asset balance")
+		actualAssetBalanceGo, actualAssetBalanceScala := utl.GetAssetBalance(
+			&suite.BaseSuite, td.Account.Address, tx.ID.Bytes())
 
-		suite.ErrorContainsf(errGo, td.Expected["err go msg"], "Node Go in case: \"%s\"", name)
-		suite.ErrorContainsf(errScala, td.Expected["err scala msg"], "Node Scala in case: \"%s\"", name)
-		suite.Equalf(expectedBalanceInWaves, actualBalanceInWaves, "Expected balance in Waves Node Go in case: \"%s\"", name)
-		suite.Equalf(expectedAssetBalance, actualAssetBalance, "Expected Asset balance Node Go in case: \"%s\"", name)
+		utl.ErrorMessageCheck(suite.T(), td.Expected.ErrGoMsg, td.Expected.ErrScalaMsg, errGo, errScala, name)
+		utl.WavesDiffBalanceCheck(
+			suite.T(), td.Expected.WavesDiffBalance, actualDiffBalanceInWavesGo, actualDiffBalanceInWavesScala, name)
+		utl.AssetBalanceCheck(suite.T(), td.Expected.AssetBalance, actualAssetBalanceGo, actualAssetBalanceScala, name)
 	}
 	actualTxIds := utl.GetTxIdsInBlockchain(&suite.BaseSuite, txIds, 20*timeout, timeout)
-	suite.Equalf(0, len(actualTxIds), "IDs: %#v", actualTxIds)
+	suite.Lenf(actualTxIds, 0, "IDs: %#v", actualTxIds)
 }
 
 func TestIssueTxSuite(t *testing.T) {
